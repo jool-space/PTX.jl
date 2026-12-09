@@ -36,7 +36,18 @@ _gate_probe() = PTX.on_device()
     @test !occursin("device_only_error", string(ci))
 
     ci, rt = only(Base.code_typed(ptx"add.f32", (Float32, Float32)))
-    @test rt === Union{}
+    # Host inference pins the declared return type (the gate's `::T`
+    # annotation on the host arm), so broadcast element-type inference gets
+    # Float32 instead of the bare throw's Union{}.
+    @test rt === Float32
+    # The gate still folds the device arm away: no asm reaches the host IR,
+    # and the surviving path is the throwing one.
     @test occursin("device_only_error", string(ci))
     @test !occursin("asm", string(ci))
+end
+
+@testset "broadcast of a PTX instruction resolves its element type" begin
+    # The host arm's annotation must keep element-type inference alive: with
+    # Union{} GPUArrays rejects the broadcast before it ever runs.
+    @test_throws DeviceOnlyError ptx"add.f32".(Float32[1], Float32[2])
 end

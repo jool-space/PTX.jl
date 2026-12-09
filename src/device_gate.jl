@@ -52,17 +52,40 @@ end
 
 @noinline device_only_error(what::String) = throw(DeviceOnlyError(what))
 
-# Guard the device-code expression `ex`; `what` names it in the host error.
-device_only(ex, what::String) =
+# Guard the device-code expression `ex`; `what` names it in the host error and
+# `T` is the expression's Julia type, pinned by an annotation on the host arm.
+#
+# The annotation is what makes the gate usable from broadcast: element-type
+# inference of a generated call site runs on the host, where `on_device()`
+# folds to `false` and the ternary would otherwise infer the bare throw's
+# `Union{}` — which GPUArrays rejects ("Broadcast operation resulting in
+# Union{} is not GPU compatible"). `Base.inferencebarrier` on the function
+# object hides the always-throws shape, so the call infers generically and
+# `::T` pins the result. The condition itself stays foldable, so codegen
+# still folds the device arm away before the host backend sees the asm (the
+# fatal-error hazard the gate exists for), and host execution still throws.
+device_only(ex, what::String, @nospecialize(T)) =
     :($(GlobalRef(PTX, :on_device))() ? $ex :
-      $(GlobalRef(PTX, :device_only_error))($what))
+      (Base.inferencebarrier($(GlobalRef(PTX, :device_only_error)))($what))::$T)
 
 # `LLVM.Interop.@asmcall` behind the host gate. Every caller passes a literal
-# asm template (LLVM.Interop requires one), which names the host error.
+# asm template (LLVM.Interop requires one), which names the host error. The
+# declared return type is recovered from the argument shape to pin the host
+# arm's inference; LLVM.Interop.@asmcall has three dispatch forms:
+#   (constraints, side_effects, rettype, ...)  ->  args[3]
+#   (constraints, rettype, ...)                ->  args[2]
+#   (rettype, ...)                             ->  args[1]
 macro asmcall(asm, args...)
+    rettype = if args[1] isa String && length(args) >= 3 && args[2] isa Bool
+        args[3]
+    elseif args[1] isa String
+        args[2]
+    else
+        args[1]
+    end
     call = Expr(:macrocall, GlobalRef(LLVM.Interop, Symbol("@asmcall")),
                 __source__, asm, args...)
-    esc(device_only(call, string(asm)))
+    esc(device_only(call, string(asm), rettype))
 end
 
 """
