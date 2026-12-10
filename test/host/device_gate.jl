@@ -46,6 +46,26 @@ _gate_probe() = PTX.on_device()
     @test !occursin("asm", string(ci))
 end
 
+# No PTX wrapper uses this form: (template, constraints, rettype, argtype, args...).
+_asmcall_without_side_effects(x) =
+    PTX.@asmcall("mov.u32 \$0, \$1;", "=r,r", UInt32, Tuple{UInt32}, x)
+
+@testset "@asmcall pins its declared return type in every argument form" begin
+    # LLVM.Interop.@asmcall keeps the return type at a different position in
+    # each of its three methods, and defaults it to Nothing when left out.
+    rettype = PTX.asmcall_rettype
+    @test rettype(("=r,r", false, :UInt32, :(Tuple{UInt32}), :x)) === :UInt32
+    @test rettype(("=r,r", :UInt32, :(Tuple{UInt32}), :x)) === :UInt32
+    @test rettype((:UInt32, :(Tuple{UInt32}), :x)) === :UInt32
+    @test rettype(("~{memory}", true)) === Nothing
+    @test rettype(("~{memory}",)) === Nothing
+    @test rettype(()) === Nothing
+
+    _, rt = only(Base.code_typed(_asmcall_without_side_effects, (UInt32,)))
+    @test rt === UInt32
+    @test_throws DeviceOnlyError _asmcall_without_side_effects(UInt32(1))
+end
+
 @testset "broadcast of a PTX instruction resolves its element type" begin
     # The host arm's annotation must keep element-type inference alive: with
     # Union{} GPUArrays rejects the broadcast before it ever runs.

@@ -69,23 +69,26 @@ device_only(ex, what::String, @nospecialize(T)) =
       (Base.inferencebarrier($(GlobalRef(PTX, :device_only_error)))($what))::$T)
 
 # `LLVM.Interop.@asmcall` behind the host gate. Every caller passes a literal
-# asm template (LLVM.Interop requires one), which names the host error. The
-# declared return type is recovered from the argument shape to pin the host
-# arm's inference; LLVM.Interop.@asmcall has three dispatch forms:
-#   (constraints, side_effects, rettype, ...)  ->  args[3]
-#   (constraints, rettype, ...)                ->  args[2]
-#   (rettype, ...)                             ->  args[1]
+# asm template (LLVM.Interop requires one), which names the host error, and
+# the host arm is pinned to the call's declared return type.
 macro asmcall(asm, args...)
-    rettype = if args[1] isa String && length(args) >= 3 && args[2] isa Bool
-        args[3]
-    elseif args[1] isa String
-        args[2]
-    else
-        args[1]
-    end
     call = Expr(:macrocall, GlobalRef(LLVM.Interop, Symbol("@asmcall")),
                 __source__, asm, args...)
-    esc(device_only(call, string(asm), rettype))
+    esc(device_only(call, string(asm), asmcall_rettype(args)))
+end
+
+# The return type among `@asmcall`'s arguments after the template, found the
+# way LLVM.Interop.@asmcall's three methods dispatch on them, and defaulting to
+# `Nothing` when left out, as it does there.
+function asmcall_rettype(args)
+    pos = if isempty(args) || !(args[1] isa String)
+        1  # (rettype, argtype, args...)
+    elseif length(args) >= 2 && args[2] isa Bool
+        3  # (constraints, side_effects, rettype, argtype, args...)
+    else
+        2  # (constraints, rettype, argtype, args...)
+    end
+    return pos <= length(args) ? args[pos] : Nothing
 end
 
 """
