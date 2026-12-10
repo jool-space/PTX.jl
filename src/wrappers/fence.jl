@@ -127,7 +127,7 @@ function _generic_fence_register(sem::Symbol, ordering::String,
                                  scope::Symbol, syncscope::String)
     register_wrapper!(:fence, :fence, (sem, scope), :core_ir)
     ir = "fence $syncscope$ordering\nret void"
-    call = device_only(:(Base.llvmcall($ir, Nothing, Tuple{})), "fence.$sem.$scope")
+    call = device_only(:(Base.llvmcall($ir, Nothing, Tuple{})), "fence.$sem.$scope", Nothing)
     @eval @inline (::Operation{:fence, ($(QuoteNode(sem)), $(QuoteNode(scope)))})() =
         $call
     nothing
