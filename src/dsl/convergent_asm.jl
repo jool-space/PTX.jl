@@ -108,7 +108,7 @@ function _asmcall(asm::String, constraints::String, @nospecialize(rettype::Type)
     types, exprs = _fold_spreads(argtypes, args)
     call = Expr(:call, GlobalRef(@__MODULE__, :_lazy_asmcall), spec, rettype,
                 Tuple{types...}, exprs...)
-    device_only(call, asm)
+    device_only(call, asm, rettype)
 end
 
 # The `llvmcall` expression for an asm call on the argument expressions

@@ -52,17 +52,43 @@ end
 
 @noinline device_only_error(what::String) = throw(DeviceOnlyError(what))
 
-# Guard the device-code expression `ex`; `what` names it in the host error.
-device_only(ex, what::String) =
+# Guard the device-code expression `ex`; `what` names it in the host error and
+# `T` is the expression's Julia type, pinned by an annotation on the host arm.
+#
+# The annotation is what makes the gate usable from broadcast: element-type
+# inference of a generated call site runs on the host, where `on_device()`
+# folds to `false` and the ternary would otherwise infer the bare throw's
+# `Union{}` — which GPUArrays rejects ("Broadcast operation resulting in
+# Union{} is not GPU compatible"). `Base.inferencebarrier` on the function
+# object hides the always-throws shape, so the call infers generically and
+# `::T` pins the result. The condition itself stays foldable, so codegen
+# still folds the device arm away before the host backend sees the asm (the
+# fatal-error hazard the gate exists for), and host execution still throws.
+device_only(ex, what::String, @nospecialize(T)) =
     :($(GlobalRef(PTX, :on_device))() ? $ex :
-      $(GlobalRef(PTX, :device_only_error))($what))
+      (Base.inferencebarrier($(GlobalRef(PTX, :device_only_error)))($what))::$T)
 
 # `LLVM.Interop.@asmcall` behind the host gate. Every caller passes a literal
-# asm template (LLVM.Interop requires one), which names the host error.
+# asm template (LLVM.Interop requires one), which names the host error, and
+# the host arm is pinned to the call's declared return type.
 macro asmcall(asm, args...)
     call = Expr(:macrocall, GlobalRef(LLVM.Interop, Symbol("@asmcall")),
                 __source__, asm, args...)
-    esc(device_only(call, string(asm)))
+    esc(device_only(call, string(asm), asmcall_rettype(args)))
+end
+
+# The return type among `@asmcall`'s arguments after the template, found the
+# way LLVM.Interop.@asmcall's three methods dispatch on them, and defaulting to
+# `Nothing` when left out, as it does there.
+function asmcall_rettype(args)
+    pos = if isempty(args) || !(args[1] isa String)
+        1  # (rettype, argtype, args...)
+    elseif length(args) >= 2 && args[2] isa Bool
+        3  # (constraints, side_effects, rettype, argtype, args...)
+    else
+        2  # (constraints, rettype, argtype, args...)
+    end
+    return pos <= length(args) ? args[pos] : Nothing
 end
 
 """
