@@ -46,6 +46,22 @@ jobs:
           PTX_REQUIRE_GPU_RUNTIME: 'true'
         with:
           check_bounds: 'auto'
+      - name: Test cuTile extension
+        if: matrix.version == '1'
+        shell: julia --startup-file=no --color=yes {0}
+        run: |
+          using Pkg
+          Pkg.activate(; temp=true)
+          Pkg.develop(path=pwd())
+          Pkg.add([Pkg.PackageSpec(name="CUDACore"),
+                   Pkg.PackageSpec(url="https://github.com/JuliaGPU/cuTile.jl", rev="tb/simt-callable")])
+
+          using cuTile, CUDACore
+          @assert isdefined(cuTile, :simt)
+          @assert all(cuTile.is_simt_preview_version, (cuTile.bytecode_version(), cuTile.tileiras_version(),
+                                                       CUDACore.compiler_version()))
+          include(abspath("test/host/cutile.jl"))
+          include(abspath("test/gpu/cutile.jl"))
       - uses: julia-actions/julia-processcoverage@v1
       - uses: codecov/codecov-action@v7
         with:
